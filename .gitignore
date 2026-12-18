@@ -1,0 +1,42 @@
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl.bak
+*.tfplan
+tfplan
+# terraform.tfvars IS committed (no secrets in it) so Jenkins uses the same settings as you
+backend.hcl
+crash.log
+# Secrets - never commit
+*.pem
+*.key
+.env
+*credentials*
+*.secret
+secrets/
+ansible/inventory/group_vars/vault.yml
+# Build output
+.aws-sam/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+*.zip
+*.tar
+# Demo-generated secrets
+demo/.secrets/
+demo/.jenkins-demo.env
+jenkins/.env
+jenkins/secrets/
+reports/
+.terraform/
+*.tfstate*
+tfplan
+terraform.tfvars
+backend.hcl
+.env
+demo/.jenkins-demo.env
+jenkins/.env
+*.pem
+*.key

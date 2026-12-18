@@ -1,0 +1,6 @@
+---
+- name: CIS baseline hardening
+  hosts: all
+  become: true
+  roles:
+    - common

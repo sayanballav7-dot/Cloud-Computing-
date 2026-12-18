@@ -1,0 +1,56 @@
+# OPTIONAL alternative: Google Cloud Build (built by us, not a one-click deploy).
+# Run by hand so the deploy type is chosen every time:
+#   gcloud builds submit --config pipelines/gcp/cloudbuild.yaml \
+#     --substitutions=_DEPLOY_TYPE=public,_ENV=dev .
+# Approval gate: create a trigger with "Require approval before build executes"
+# (Cloud Build -> Triggers -> Approval). Uses a private pool connected to your
+# network when _DEPLOY_TYPE=private (Harbor/GitOps repo must be reachable).
+# Secrets come from Secret Manager (aws-access-key-id, aws-secret-access-key, harbor-password, git-token).
+substitutions:
+  _DEPLOY_TYPE: private      # public | private
+  _ENV: dev
+  _TOOLS_IMAGE: asia-south1-docker.pkg.dev/YOUR_PROJECT/ci/hybrid-tools:latest   # jenkins/Dockerfile tools, pushed once
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamicSubstitutions: true
+availableSecrets:
+  secretManager:
+    - {versionName: projects/$PROJECT_ID/secrets/aws-access-key-id/versions/latest, env: AWS_ACCESS_KEY_ID}
+    - {versionName: projects/$PROJECT_ID/secrets/aws-secret-access-key/versions/latest, env: AWS_SECRET_ACCESS_KEY}
+    - {versionName: projects/$PROJECT_ID/secrets/harbor-password/versions/latest, env: HARBOR_PASSWORD}
+    - {versionName: projects/$PROJECT_ID/secrets/git-token/versions/latest, env: GIT_TOKEN}
+steps:
+  - id: validate
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    args: ["-c", "python3 scripts/validate_rules.py security/rules.yaml && test \"$_DEPLOY_TYPE\" = public -o \"$_DEPLOY_TYPE\" = private"]
+  - id: build
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    args: ["scripts/ci/build.sh", "$SHORT_SHA"]
+  - id: test
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    args: ["scripts/ci/test.sh", "$SHORT_SHA"]
+  - id: scan
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    args: ["scripts/ci/scan.sh", "$SHORT_SHA"]
+  - id: push
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    secretEnv: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, HARBOR_PASSWORD]
+    args: ["-c", "scripts/ci/push.sh $_DEPLOY_TYPE $SHORT_SHA > /workspace/image.txt"]
+  - id: deploy
+    name: $_TOOLS_IMAGE
+    entrypoint: bash
+    secretEnv: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GIT_TOKEN]
+    args:
+      - -c
+      - |
+        IMAGE=$$(cat /workspace/image.txt)
+        if [ "$_DEPLOY_TYPE" = public ]; then
+          scripts/ci/tf-aws.sh plan && scripts/ci/tf-aws.sh apply && scripts/ci/deploy-aws.sh "$$IMAGE" "$SHORT_SHA" "$_ENV"
+        else
+          scripts/ci/deploy-onprem.sh "$$IMAGE" "$SHORT_SHA" "$_ENV"
+        fi

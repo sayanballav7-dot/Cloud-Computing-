@@ -1,0 +1,12 @@
+---
+# Full on-prem build, in order. Run:  ansible-playbook playbooks/site.yml
+- name: Harden every VM (CIS baseline)
+  ansible.builtin.import_playbook: harden.yml
+- name: Firewall from security/rules.yaml
+  ansible.builtin.import_playbook: firewall.yml
+- name: Kubernetes (RKE2)
+  ansible.builtin.import_playbook: kubernetes.yml
+- name: Tools VM (Docker, Jenkins, VPN)
+  ansible.builtin.import_playbook: tools.yml
+- name: GitOps bootstrap (Argo CD)
+  ansible.builtin.import_playbook: gitops.yml

@@ -1,0 +1,20 @@
+# Start:  cd jenkins && cp .env.example .env && (edit .env) && docker compose up -d --build
+# Open:   http://<this machine>:8080   (log in with JENKINS_ADMIN_ID / PASSWORD from .env)
+services:
+  jenkins:
+    build: .
+    image: hybrid-jenkins:local
+    container_name: jenkins
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    group_add:
+      - "${DOCKER_GID:-999}"         # lets Jenkins use the host Docker socket
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./casc.yaml:/var/jenkins_home/casc.yaml:ro
+      - ./secrets/onprem_ssh_key:/run/secrets/onprem_ssh_key:ro
+volumes:
+  jenkins_home:

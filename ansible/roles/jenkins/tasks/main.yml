@@ -1,0 +1,41 @@
+---
+# Runs the Jenkins controller in Docker on the tools VM (same files as the laptop demo).
+- name: Jenkins directory
+  ansible.builtin.file:
+    path: "{{ jenkins_dir }}/secrets"
+    state: directory
+    mode: "0700"
+
+- name: Copy Jenkins image and configuration
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../jenkins/{{ item }}"
+    dest: "{{ jenkins_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [Dockerfile, plugins.txt, casc.yaml, docker-compose.yml]
+
+- name: Copy Jenkins secrets (.env and SSH key, prepared on your laptop, never in Git)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../jenkins/{{ item.src }}"
+    dest: "{{ jenkins_dir }}/{{ item.dest }}"
+    mode: "0600"
+  loop:
+    - {src: .env, dest: .env}
+    - {src: secrets/onprem_ssh_key, dest: secrets/onprem_ssh_key}
+
+- name: Docker group id
+  ansible.builtin.command: getent group docker
+  register: jenkins_docker_group
+  changed_when: false
+
+- name: Set DOCKER_GID in .env
+  ansible.builtin.lineinfile:
+    path: "{{ jenkins_dir }}/.env"
+    regexp: "^DOCKER_GID="
+    line: "DOCKER_GID={{ jenkins_docker_group.stdout.split(':')[2] }}"
+
+- name: Start Jenkins (docker compose)
+  ansible.builtin.command: docker compose up -d --build
+  args:
+    chdir: "{{ jenkins_dir }}"
+  register: jenkins_up
+  changed_when: "'Started' in jenkins_up.stderr or 'Recreated' in jenkins_up.stderr"

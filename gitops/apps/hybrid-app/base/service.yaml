@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hybrid-app
+  labels: {app: hybrid-app}
+spec:
+  selector: {app: hybrid-app}
+  ports:
+    - {name: http, port: 80, targetPort: http}

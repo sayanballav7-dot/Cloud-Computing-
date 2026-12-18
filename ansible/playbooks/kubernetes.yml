@@ -1,0 +1,28 @@
+---
+- name: First control-plane node
+  hosts: rke2_servers[0]
+  become: true
+  roles:
+    - role: rke2
+      vars:
+        rke2_type: server
+        rke2_first: true
+
+- name: Other control-plane nodes (one at a time)
+  hosts: rke2_servers[1:]
+  become: true
+  serial: 1
+  roles:
+    - role: rke2
+      vars:
+        rke2_type: server
+        rke2_first: false
+
+- name: Worker nodes
+  hosts: rke2_agents
+  become: true
+  roles:
+    - role: rke2
+      vars:
+        rke2_type: agent
+        rke2_first: false

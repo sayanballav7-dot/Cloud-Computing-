@@ -1,0 +1,5 @@
+---
+gitops_bootstrap_chart_version: ""   # empty = latest; pin after first install, e.g. "8.3.0"
+gitops_bootstrap_namespace: argocd
+gitops_bootstrap_kubectl: /var/lib/rancher/rke2/bin/kubectl
+gitops_bootstrap_kubeconfig: /etc/rancher/rke2/rke2.yaml

@@ -1,0 +1,26 @@
+# EXAMPLE: a 3-node Proxmox cluster (or 3 separate Proxmox servers).
+# Copy over hypervisors.yaml to use. Control plane spread 1 per node, so the
+# Kubernetes cluster survives any single host going down.
+network:
+  vm_subnet_prefix: 24
+  gateway: 10.10.1.1
+  dns: [10.10.1.1, 1.1.1.1]
+  domain: lab.local
+defaults:
+  admin_user: ops
+  ssh_public_key_file: ~/.ssh/id_ed25519.pub
+  cpu: 2
+  memory_mb: 4096
+  disk_gb: 40
+hosts:
+  # In a real Proxmox cluster all nodes share one API endpoint; node differs.
+  - {name: pve1, type: proxmox, endpoint: "https://10.10.0.21:8006/", node: pve1, template_id: 9000, datastore: local-lvm, bridge: vmbr0, insecure_tls: true}
+  - {name: pve2, type: proxmox, endpoint: "https://10.10.0.21:8006/", node: pve2, template_id: 9001, datastore: local-lvm, bridge: vmbr0, insecure_tls: true}
+  - {name: pve3, type: proxmox, endpoint: "https://10.10.0.21:8006/", node: pve3, template_id: 9002, datastore: local-lvm, bridge: vmbr0, insecure_tls: true}
+vms:
+  - {name: k8s-cp1, host: pve1, role: server, ip: 10.10.1.11}
+  - {name: k8s-cp2, host: pve2, role: server, ip: 10.10.1.12}
+  - {name: k8s-cp3, host: pve3, role: server, ip: 10.10.1.13}
+  - {name: k8s-w1,  host: pve1, role: agent,  ip: 10.10.1.21, cpu: 4, memory_mb: 8192, disk_gb: 80}
+  - {name: k8s-w2,  host: pve2, role: agent,  ip: 10.10.1.22, cpu: 4, memory_mb: 8192, disk_gb: 80}
+  - {name: cicd1,   host: pve3, role: tools,  ip: 10.10.1.30, cpu: 2, memory_mb: 4096, disk_gb: 60}

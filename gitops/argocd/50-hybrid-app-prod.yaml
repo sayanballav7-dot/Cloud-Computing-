@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hybrid-app-prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: hybrid
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hybrid-app-prod
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+  source:
+    repoURL: https://dev.azure.com/YOUR_ORG/hybrid-cloud/_git/hybrid-cloud-gitops
+    targetRevision: main
+    path: apps/hybrid-app/overlays/prod

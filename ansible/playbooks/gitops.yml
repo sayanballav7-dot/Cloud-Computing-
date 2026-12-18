@@ -1,0 +1,6 @@
+---
+- name: Install Argo CD and point it at the GitOps repo
+  hosts: rke2_servers[0]
+  become: true
+  roles:
+    - gitops_bootstrap

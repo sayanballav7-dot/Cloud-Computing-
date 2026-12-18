@@ -1,0 +1,32 @@
+# Managed by Ansible (roles/rke2)
+{% if not rke2_first %}
+server: https://{{ rke2_api_vip }}:9345
+token: {{ rke2_token_raw.content | b64decode | trim }}
+{% endif %}
+node-ip: {{ ansible_host }}
+node-label:
+  - "hybrid/hypervisor={{ hypervisor | default('unknown') }}"
+{% if rke2_type == 'server' %}
+write-kubeconfig-mode: "0600"
+tls-san:
+  - {{ rke2_api_vip }}
+{% for h in groups['rke2_servers'] %}
+  - {{ hostvars[h].ansible_host }}
+{% endfor %}
+cni: canal
+# We install Traefik (via Argo CD) instead of the bundled ingress controller.
+disable:
+  - rke2-ingress-nginx
+secrets-encryption: true
+kube-apiserver-arg:
+  - "audit-log-path=/var/lib/rancher/rke2/server/logs/audit.log"
+  - "audit-log-maxage=30"
+{% if rke2_cis_profile | bool %}
+profile: cis
+{% endif %}
+etcd-snapshot-schedule-cron: "0 */6 * * *"
+etcd-snapshot-retention: 10
+{% endif %}
+{% if rke2_type == 'agent' and rke2_cis_profile | bool %}
+profile: cis
+{% endif %}

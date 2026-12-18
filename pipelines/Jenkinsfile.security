@@ -1,0 +1,81 @@
+// =====================================================================
+//  Security rules pipeline. Runs when security/rules.yaml changes on main
+//  (which only happens through a reviewed Pull Request).
+//  Applies the ONE rules file to: AWS security groups, on-prem nftables,
+//  Kubernetes NetworkPolicy - after an approval gate.
+// =====================================================================
+pipeline {
+  agent any
+  parameters {
+    booleanParam(name: 'FORCE', defaultValue: false, description: 'Run even if rules.yaml did not change')
+    booleanParam(name: 'APPLY_AWS', defaultValue: true, description: 'Apply to AWS security groups')
+    booleanParam(name: 'APPLY_ONPREM', defaultValue: true, description: 'Apply to on-prem firewall + Kubernetes')
+  }
+  options { timestamps(); ansiColor('xterm'); disableConcurrentBuilds() }
+  environment { DEMO_MODE = "${env.DEMO_MODE ?: 'false'}" }
+
+  stages {
+    stage('Rules changed?') {
+      when { not { anyOf { changeset 'security/rules.yaml'; expression { params.FORCE } } } }
+      steps {
+        script {
+          currentBuild.result = 'NOT_BUILT'
+          env.SKIP = 'true'
+          echo 'security/rules.yaml did not change - nothing to do.'
+        }
+      }
+    }
+    stage('Validate rules') {
+      when { not { environment name: 'SKIP', value: 'true' } }
+      steps { sh 'scripts/ci/security-apply.sh validate' }
+    }
+    stage('Preview changes') {
+      when { not { environment name: 'SKIP', value: 'true' } }
+      parallel {
+        stage('AWS plan') {
+          when { expression { params.APPLY_AWS } }
+          steps {
+            withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+              sh 'scripts/ci/security-apply.sh aws-plan'
+            }
+          }
+        }
+        stage('NetworkPolicy preview') {
+          steps { sh 'python3 scripts/rules_to_networkpolicy.py security/rules.yaml' }
+        }
+      }
+    }
+    stage('Approval gate') {
+      when { not { environment name: 'SKIP', value: 'true' } }
+      steps {
+        timeout(time: 24, unit: 'HOURS') {
+          input(message: 'Apply the new security rules everywhere?', ok: 'Apply rules', submitter: "${env.APPROVERS ?: 'admin'}")
+        }
+      }
+    }
+    stage('Apply AWS security groups') {
+      when { allOf { not { environment name: 'SKIP', value: 'true' }; expression { params.APPLY_AWS } } }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'aws-creds', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+          sh 'scripts/ci/security-apply.sh aws-apply'
+        }
+      }
+    }
+    stage('Apply on-prem firewall') {
+      when { allOf { not { environment name: 'SKIP', value: 'true' }; expression { params.APPLY_ONPREM } } }
+      steps {
+        sshagent(credentials: ['onprem-ssh']) {
+          sh 'scripts/ci/security-apply.sh onprem'
+        }
+      }
+    }
+    stage('Apply Kubernetes NetworkPolicy (GitOps)') {
+      when { allOf { not { environment name: 'SKIP', value: 'true' }; expression { params.APPLY_ONPREM } } }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'git-creds', usernameVariable: 'GIT_USERNAME', passwordVariable: 'GIT_TOKEN')]) {
+          sh 'scripts/ci/security-apply.sh k8s'
+        }
+      }
+    }
+  }
+}

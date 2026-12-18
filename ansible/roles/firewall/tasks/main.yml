@@ -1,0 +1,35 @@
+---
+# Builds /etc/nftables.conf from the 'onprem' section of security/rules.yaml.
+- name: Read the current SSH client address (lockout protection)
+  ansible.builtin.set_fact:
+    firewall_admin_ip: "{{ (ansible_env.SSH_CLIENT | default('')).split(' ') | first }}"
+
+- name: Refuse to apply rules that would lock Ansible out over SSH
+  ansible.builtin.script:
+    cmd: >-
+      check_ssh_allowed.py {{ firewall_admin_ip | quote }}
+      {{ rules.onprem | selectattr('protocol', 'equalto', 'tcp')
+         | selectattr('port', 'defined') | selectattr('port', 'equalto', 22)
+         | map(attribute='source') | join(',') | quote }}
+    executable: python3
+  changed_when: false
+  when: firewall_admin_ip | length > 0
+
+- name: Ensure nftables is installed
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Render the firewall
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0600"
+    validate: nft -c -f %s
+  notify: Reload nftables
+
+- name: Enable nftables at boot
+  ansible.builtin.service:
+    name: nftables
+    state: started
+    enabled: true

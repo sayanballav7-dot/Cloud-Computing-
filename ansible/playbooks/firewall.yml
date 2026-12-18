@@ -1,0 +1,8 @@
+---
+# Re-run any time security/rules.yaml changes (the security pipeline does this).
+- name: Apply nftables firewall from security/rules.yaml
+  hosts: all
+  become: true
+  serial: 1            # one VM at a time, so a bad rule never cuts off all nodes
+  roles:
+    - firewall

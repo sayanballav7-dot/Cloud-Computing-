@@ -1,0 +1,17 @@
+# LoadBalancer IPs handed out by MetalLB on the VM subnet (keep outside DHCP range).
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lan-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.10.1.200-10.10.1.220
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: lan-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools: [lan-pool]

@@ -1,0 +1,120 @@
+---
+- name: Kubernetes kernel prerequisites
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-kubernetes.conf
+    content: |
+      net.ipv4.ip_forward = 1
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+    mode: "0644"
+
+- name: Load br_netfilter and overlay modules
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+    persistent: present
+  loop: [br_netfilter, overlay]
+
+- name: Apply sysctl
+  ansible.builtin.command: sysctl --system
+  changed_when: false
+
+- name: Disable swap
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Create etcd user (needed by the RKE2 CIS profile)
+  ansible.builtin.user:
+    name: etcd
+    system: true
+    shell: /sbin/nologin
+    create_home: false
+  when: rke2_cis_profile | bool and rke2_type == 'server'
+
+- name: Download the RKE2 installer
+  ansible.builtin.get_url:
+    url: https://get.rke2.io
+    dest: /root/rke2-install.sh
+    mode: "0700"
+
+- name: Install RKE2
+  ansible.builtin.command: /root/rke2-install.sh
+  environment:
+    INSTALL_RKE2_TYPE: "{{ rke2_type }}"
+    INSTALL_RKE2_CHANNEL: "{{ rke2_channel }}"
+  args:
+    creates: /usr/local/bin/rke2
+
+- name: Read join token from the first server
+  ansible.builtin.slurp:
+    src: "{{ rke2_token_file }}"
+  delegate_to: "{{ groups['rke2_servers'][0] }}"
+  register: rke2_token_raw
+  when: not rke2_first
+
+- name: RKE2 config directory
+  ansible.builtin.file:
+    path: /etc/rancher/rke2
+    state: directory
+    mode: "0755"
+
+- name: RKE2 config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/rke2/config.yaml
+    mode: "0600"
+  notify: Restart rke2
+
+- name: Private registry (Harbor) for containerd
+  ansible.builtin.template:
+    src: registries.yaml.j2
+    dest: /etc/rancher/rke2/registries.yaml
+    mode: "0600"
+  notify: Restart rke2
+
+- name: Harbor name resolves to the MetalLB address
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    line: "{{ harbor_ip }} {{ harbor_host }}"
+    regexp: "\\s{{ harbor_host | regex_escape }}$"
+
+- name: CIS sysctl from RKE2
+  ansible.builtin.copy:
+    src: /usr/local/share/rke2/rke2-cis-sysctl.conf
+    dest: /etc/sysctl.d/60-rke2-cis.conf
+    remote_src: true
+    mode: "0644"
+  when: rke2_cis_profile | bool
+
+- name: Start RKE2 (first start takes a few minutes)
+  ansible.builtin.service:
+    name: "rke2-{{ rke2_type }}"
+    state: started
+    enabled: true
+
+- name: Wait until this node is Ready
+  ansible.builtin.command: >-
+    /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml
+    wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=600s
+  delegate_to: "{{ groups['rke2_servers'][0] }}"
+  changed_when: false
+  retries: 10
+  delay: 30
+  register: rke2_ready
+  until: rke2_ready.rc == 0
+
+- name: Fetch kubeconfig to your laptop
+  when: rke2_first
+  block:
+    - name: Read kubeconfig
+      ansible.builtin.slurp:
+        src: /etc/rancher/rke2/rke2.yaml
+      register: rke2_kubeconfig
+
+    - name: Save kubeconfig with the server address
+      ansible.builtin.copy:
+        content: "{{ rke2_kubeconfig.content | b64decode | replace('127.0.0.1', ansible_host) }}"
+        dest: "{{ kubeconfig_local_path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false

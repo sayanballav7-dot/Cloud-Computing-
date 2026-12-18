@@ -1,0 +1,26 @@
+#!/bin/bash
+# Runs once when an instance boots: install Docker + CodeDeploy agent, start the current image.
+set -euxo pipefail
+dnf -y update
+dnf -y install docker ruby wget
+systemctl enable --now docker
+
+# CodeDeploy agent (official installer for this region)
+cd /tmp
+wget -q https://aws-codedeploy-${region}.s3.${region}.amazonaws.com/latest/install
+chmod +x ./install
+./install auto
+systemctl enable --now codedeploy-agent
+
+# Write config used by the CodeDeploy hook scripts
+mkdir -p /etc/hybrid-app
+cat > /etc/hybrid-app/env <<CFG
+AWS_REGION=${region}
+ECR_REGISTRY=${ecr_registry}
+ECR_REPO=${ecr_repo}
+CFG
+
+# First boot: run the last known image if it exists (the pipeline replaces it via CodeDeploy)
+aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${ecr_registry} || true
+docker run -d --name hybrid-app --restart always -p 8080:8080 \
+  -e DEPLOY_TARGET=aws-ec2 ${ecr_registry}/${ecr_repo}:${image_tag} || echo "no image yet - first CodeDeploy run will start it"

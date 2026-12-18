@@ -1,0 +1,11 @@
+version = 0.1
+
+[default.global.parameters]
+region = "ap-south-1"
+
+[default.deploy.parameters]
+stack_name = "hybrid-dev-lambda"
+resolve_s3 = true
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false   # the pipeline approval gate is the confirmation
+fail_on_empty_changeset = false

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hybrid Cloud: live dashboard</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #171e2e; --panel2: #1d2639; --line: #2a3550;
+    --text: #e6ebf5; --muted: #93a0ba; --aws: #ff9f1c; --priv: #3fb6ff;
+    --ok: #2ecc71; --warn: #f5c542; --bad: #ff5c5c; --off: #5b6680;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  a { color: inherit; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+           padding: 18px 28px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .clock { text-align: right; color: var(--muted); font-size: 13px; }
+  .clock b { color: var(--text); font-size: 15px; }
+  main { padding: 20px 28px 32px; display: grid; gap: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .panel h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  .panel h2 .tag { text-transform: none; letter-spacing: 0; margin-left: 8px; color: var(--text); }
+
+  /* flow */
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+  .step { flex: 1 1 110px; min-width: 110px; background: var(--panel2); border: 1px solid var(--line);
+          border-radius: 10px; padding: 10px 10px 9px; position: relative; }
+  .step .n { font-size: 11px; color: var(--muted); }
+  .step .t { font-weight: 600; font-size: 14px; }
+  .step .d { font-size: 12px; color: var(--muted); }
+  .step.SUCCESS { border-color: var(--ok); box-shadow: inset 0 -3px 0 var(--ok); }
+  .step.IN_PROGRESS, .step.PAUSED_PENDING_INPUT { border-color: var(--warn); box-shadow: inset 0 -3px 0 var(--warn);
+          animation: pulse 1.4s ease-in-out infinite; }
+  .step.FAILED, .step.ABORTED { border-color: var(--bad); box-shadow: inset 0 -3px 0 var(--bad); }
+  .step.NOT_EXECUTED { opacity: .45; }
+  .arrow { align-self: center; color: var(--muted); font-size: 18px; }
+  @keyframes pulse { 50% { box-shadow: inset 0 -3px 0 var(--warn), 0 0 14px rgba(245,197,66,.35); } }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .branch { border-radius: 10px; padding: 10px 12px; font-size: 13px; background: var(--panel2); }
+  .branch.pub { border-left: 4px solid var(--aws); }
+  .branch.pri { border-left: 4px solid var(--priv); }
+  .branch b { font-size: 14px; }
+  .build { margin-top: 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .build b { color: var(--text); }
+
+  /* sides */
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .side.pub h2 { color: var(--aws); }
+  .side.pri h2 { color: var(--priv); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .tile { display: block; text-decoration: none; background: var(--panel2); border: 1px solid var(--line);
+          border-radius: 10px; padding: 11px 12px; transition: border-color .15s, transform .15s; }
+  a.tile:hover { border-color: var(--muted); transform: translateY(-1px); }
+  .tile .top { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .tile .top .go { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
+  .tile .info { font-size: 12.5px; color: var(--muted); margin-top: 4px; min-height: 18px; word-break: break-word; }
+  .tile .info b { color: var(--text); font-weight: 600; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--off); flex: none; }
+  .dot.up { background: var(--ok); box-shadow: 0 0 8px rgba(46,204,113,.6); }
+  .dot.warn { background: var(--warn); }
+  .dot.down { background: var(--bad); }
+  .dot.off, .dot.unknown { background: var(--off); }
+
+  .rules { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; font-size: 13px; }
+  .rules div { background: var(--panel2); border-radius: 10px; padding: 10px 12px; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); align-items: center; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .note { font-size: 12px; color: var(--muted); }
+  .banner { display: none; background: #3a1d22; border: 1px solid var(--bad); color: #ffd7d7;
+            padding: 10px 14px; border-radius: 10px; font-size: 13px; }
+  @media (max-width: 1000px) { .sides, .split, .rules { grid-template-columns: 1fr; } }
+
+  /* run panel */
+  .run { border-color: #3b4a6e; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; font-size: 13px; margin-bottom: 14px; }
+  .modes div { background: var(--panel2); border-radius: 10px; padding: 9px 12px; }
+  .modes .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 20px; margin-left: 6px; }
+  .pill.live { background: rgba(46,204,113,.18); color: var(--ok); }
+  .pill.sim { background: rgba(147,160,186,.18); color: var(--muted); }
+  .pill.tfup { background: rgba(46,204,113,.18); color: var(--ok); }
+  .pill.tfdown { background: rgba(91,102,128,.3); color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .choice { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .choice button { background: var(--panel2); color: var(--text); border: 0; padding: 10px 18px; font: inherit;
+                   font-weight: 600; cursor: pointer; }
+  .choice button + button { border-left: 1px solid var(--line); }
+  .choice button.on.pub { background: var(--aws); color: #1a1200; }
+  .choice button.on.pri { background: var(--priv); color: #001424; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+           padding: 9px 10px; font: inherit; }
+  .start { background: var(--ok); color: #04210f; border: 0; border-radius: 10px; padding: 10px 26px;
+           font: inherit; font-weight: 700; font-size: 16px; cursor: pointer; }
+  .start:disabled { background: var(--off); color: #c9d1e3; cursor: not-allowed; }
+  .hint { font-size: 12.5px; color: var(--muted); }
+  .hint.warn { color: var(--warn); }
+  .runstate { margin-top: 14px; display: grid; gap: 10px; }
+  .phase { font-size: 15px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12.5px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; }
+  .chip small { color: var(--muted); margin-left: 4px; }
+  .chip.SUCCESS { border-color: var(--ok); }
+  .chip.IN_PROGRESS, .chip.PAUSED_PENDING_INPUT { border-color: var(--warn); animation: pulse 1.4s ease-in-out infinite; }
+  .chip.FAILED, .chip.ABORTED { border-color: var(--bad); }
+  .chip.NOT_EXECUTED { opacity: .45; }
+  .box { border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+  .box.appr { background: rgba(245,197,66,.10); border: 1px solid var(--warn); }
+  .box.done { background: rgba(46,204,113,.10); border: 1px solid var(--ok); }
+  .box.fail { background: rgba(255,92,92,.10); border: 1px solid var(--bad); }
+  .box a.btn { display: inline-block; margin-top: 8px; background: var(--warn); color: #241a00; text-decoration: none;
+               font-weight: 700; padding: 8px 16px; border-radius: 8px; }
+  .box.done a.btn { background: var(--ok); color: #04210f; }
+  @media (max-width: 1000px) { .modes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Hybrid Cloud CI/CD</h1>
+    <div class="sub">One pipeline (Jenkins) asks on every run: deploy <b style="color:var(--aws)">PUBLIC</b> on AWS or <b style="color:var(--priv)">PRIVATE</b> on our own Kubernetes</div>
+  </div>
+  <div class="clock"><span id="modeTag" class="pill sim">mode ...</span><br><b id="clock">--:--:--</b><br><span id="checked">checking...</span></div>
+</header>
+
+<main>
+  <div class="banner" id="banner">The dashboard server is not answering. Start it in WSL: <code>~/hybrid-cloud/dashboard/start.sh</code></div>
+
+
+  <section class="panel run">
+    <h2>Run pipeline <span class="tag note">starts the Jenkins job hybrid-cloud-deploy; the approval gate stays in Jenkins</span></h2>
+    <div class="modes">
+      <div><span class="k">Public path</span><span id="mPub" class="pill sim">...</span><br><span id="mPubT">checking...</span></div>
+      <div><span class="k">Private path</span><span id="mPri" class="pill sim">...</span><br><span id="mPriT">checking...</span></div>
+      <div><span class="k">Terraform AWS stack</span><span id="mTf" class="pill tfdown">...</span><br><span id="mTfT">checking...</span></div>
+    </div>
+    <div class="controls">
+      <div class="choice" id="choice">
+        <button class="pub" data-t="public">PUBLIC (AWS)</button>
+        <button class="pri" data-t="private">PRIVATE (Kubernetes)</button>
+      </div>
+      <label class="hint">Environment
+        <select id="envSel"><option value="dev" selected>dev</option><option value="prod" disabled>prod (not set up)</option></select>
+      </label>
+      <button class="start" id="startBtn" disabled>Start</button>
+      <span class="hint" id="startHint">Choose public or private.</span>
+    </div>
+    <div class="runstate" id="runState"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Release flow <span class="tag" id="buildTag"></span></h2>
+    <div class="flow" id="flow"></div>
+    <div class="split">
+      <div class="branch pub"><b>Public path (AWS, ap-south-1)</b><br>Image to ECR, Terraform plan, approval, CodeDeploy rolls out to EC2 behind a load balancer, SAM releases the Lambda (canary 10%).</div>
+      <div class="branch pri"><b>Private path (GitOps)</b><br>Image to Harbor registry, Jenkins writes the new tag to the GitOps repo, Argo CD pulls from Git and syncs Kubernetes.</div>
+    </div>
+    <div class="build" id="build"></div>
+  </section>
+
+  <section class="sides">
+    <div class="panel side pub">
+      <h2>Public cloud: AWS</h2>
+      <div class="tiles" id="pubTiles"></div>
+    </div>
+    <div class="panel side pri">
+      <h2>Private cloud: Kubernetes + Argo CD</h2>
+      <div class="tiles" id="priTiles"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Security: one rules file</h2>
+    <div class="rules">
+      <div><b>security/rules.yaml</b><br>The only place rules are written. Changed only by a reviewed pull request (main branch is protected).</div>
+      <div><b>Drives three places</b><br>AWS security groups (Terraform), on-prem firewall (nftables via Ansible), Kubernetes NetworkPolicy.</div>
+      <div><b>Applied by Jenkins</b><br>Job <code>hybrid-cloud-security-rules</code>. <span id="secJob" class="note"></span></div>
+    </div>
+  </section>
+
+  <div class="legend">
+    <span><i class="dot up"></i> running / healthy</span>
+    <span><i class="dot warn"></i> working or waiting</span>
+    <span><i class="dot down"></i> failed / not reachable</span>
+    <span><i class="dot off"></i> switched off or not checked</span>
+    <span class="note">The only button starts the Jenkins job. Jenkins builds, tests, scans and waits for a person to approve before any deploy. Refreshes every 3 to 5 seconds.</span>
+  </div>
+</main>
+
+<script>
+const R = "ap-south-1";
+const C = (path) => `https://${R}.console.aws.amazon.com/${path}`;
+
+const FLOW = [
+  ["Choose", "public or private", ["Choose deployment"]],
+  ["Build", "Docker image", ["Validate", "Build"]],
+  ["Test", "unit tests", ["Test"]],
+  ["Security scan", "image + code", ["Security scan"]],
+  ["Registry", "ECR or Harbor", ["Push to registry"]],
+  ["Plan", "Terraform (public)", ["AWS: Terraform plan"]],
+  ["Approval gate", "a person approves", ["Approval gate"]],
+  ["Deploy", "AWS or Argo CD", ["Deploy PUBLIC (AWS)", "Deploy PRIVATE (GitOps -> Argo CD)"]],
+];
+
+const PUB = [
+  { id: "alb", name: "Load balancer (app)", href: s => s?.alb?.url || C(`ec2/home?region=${R}#LoadBalancers:`) },
+  { id: "ec2", name: "EC2 instances", href: () => C(`ec2/home?region=${R}#Instances:instanceState=running`) },
+  { id: "ecr", name: "ECR image registry", href: () => C(`ecr/private-registry/repositories?region=${R}`) },
+  { id: "codedeploy", name: "CodeDeploy", href: () => C(`codesuite/codedeploy/deployments?region=${R}`) },
+  { id: "lambda", name: "Lambda", href: () => C(`lambda/home?region=${R}#/functions`) },
+  { id: "sg", name: "Security groups", href: () => C(`ec2/home?region=${R}#SecurityGroups:`) },
+  { id: "cw", name: "CloudWatch alarms", href: () => C(`cloudwatch/home?region=${R}#alarmsV2:`) },
+  { id: "budget", name: "Budgets (USD 5 / 10)", href: () => "https://us-east-1.console.aws.amazon.com/costmanagement/home#/budgets" },
+  { id: "sim", name: "Simulated EC2 (laptop)", href: () => "http://localhost:8081" },
+];
+
+const PRI = [
+  { id: "jenkins", name: "Jenkins", href: () => "http://localhost:8080/job/hybrid-cloud-deploy/" },
+  { id: "argocd_ui", name: "Argo CD", href: () => "https://localhost:8443/applications/argocd/hybrid-app-demo" },
+  { id: "argocd", name: "GitOps sync", href: () => "https://localhost:8443/applications/argocd/hybrid-app-demo" },
+  { id: "app_private", name: "Private app", href: () => "http://localhost:8088" },
+  { id: "gitea", name: "Gitea (Git server)", href: () => "http://localhost:3000/demo/hybrid-cloud" },
+  { id: "gitops", name: "GitOps repo", href: () => "http://localhost:3000/demo/hybrid-cloud-gitops/commits/branch/main" },
+  { id: "registry", name: "Registry (Harbor stand-in)", href: () => "http://localhost:5001/v2/harbor/hybrid-app/tags/list" },
+  { id: "rules", name: "security/rules.yaml", href: () => "http://localhost:3000/demo/hybrid-cloud/src/branch/main/security/rules.yaml" },
+];
+
+const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ago = ms => { if (!ms) return ""; const s = Math.round((Date.now() - ms) / 1000);
+  return s < 5 ? "just now" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+
+function tile(def, state, info) {
+  const href = def.href(window.__s);
+  return `<a class="tile" href="${esc(href)}" target="_blank" rel="noopener">
+    <div class="top"><i class="dot ${esc(state || "unknown")}"></i>${esc(def.name)}<span class="go">open ↗</span></div>
+    <div class="info">${info || ""}</div></a>`;
+}
+
+function pubInfo(s) {
+  const a = s.aws || {};
+  const awsOff = a.state !== "up";
+  const why = awsOff ? (a.detail ? esc(a.detail) : "not checked") : "";
+  const m = {};
+  const al = a.alb || {};
+  m.alb = [al.state, awsOff ? why : al.app ? `target <b>${esc(al.app.target)}</b>, version <b>${esc(al.app.version)}</b>` : esc(al.detail || al.name)];
+  const e = a.ec2 || {};
+  m.ec2 = [e.state, awsOff ? why : e.state === "up" ? `<b>${e.running}</b> running` : "none running"];
+  const r = a.ecr || {};
+  m.ecr = [r.state, awsOff ? why : r.latest_tags ? `latest <b>${esc(r.latest_tags.join(", "))}</b>` : esc(r.detail)];
+  const d = a.codedeploy || {};
+  m.codedeploy = [d.state, awsOff ? why : d.status ? `last deployment <b>${esc(d.status)}</b>` : esc(d.detail)];
+  const l = a.lambda || {};
+  m.lambda = [l.state === "down" ? "off" : l.state, awsOff ? why : l.name ? `<b>${esc(l.name)}</b> v${esc(l.version)}` : "not deployed"];
+  m.sg = [awsOff ? "off" : "up", "rules from security/rules.yaml"];
+  m.cw = [awsOff ? "off" : "up", "CPU, 5xx and Lambda error alarms"];
+  m.budget = ["up", "alerts at USD 5 and 10"];
+  const p = s.app_public_sim || {};
+  m.sim = [p.state === "down" ? "off" : p.state, p.state === "up" ? `target <b>${esc(p.target)}</b>, version <b>${esc(p.version)}</b>` : "only after a demo public run"];
+  return m;
+}
+
+function priInfo(s) {
+  const m = {};
+  const j = s.jenkins || {}, jd = j.deploy || {};
+  m.jenkins = [j.state === "up" && ["FAILURE", "RUNNING"].includes(jd.result) ? "warn" : j.state,
+    j.state === "up" ? (jd.number ? `last build <b>#${jd.number}</b> ${esc(jd.result)} ${ago(jd.started)}` : esc(jd.detail)) : "not reachable"];
+  const au = s.argocd_ui || {};
+  m.argocd_ui = [au.state, au.state === "up" ? "web UI on https://localhost:8443" : "run start.sh to open the port"];
+  const g = s.argocd || {};
+  m.argocd = [g.state, g.sync ? `<b>${esc(g.sync)}</b> / <b>${esc(g.health)}</b>, pods ${g.pods_running}/${g.pods}, nodes ${g.nodes_ready}/${g.nodes}` : esc(g.detail)];
+  const ap = s.app_private || {};
+  m.app_private = [ap.state, ap.state === "up" ? `target <b>${esc(ap.target)}</b>, version <b>${esc(ap.version)}</b>` : "not reachable"];
+  const gi = s.gitea || {};
+  m.gitea = [gi.state, gi.state === "up" ? `open pull requests: <b>${gi.open_prs ?? "?"}</b>` : "not reachable"];
+  m.gitops = [gi.state, gi.gitops_last_commit ? `last: ${esc(gi.gitops_last_commit)}` : ""];
+  m.registry = [ap.state === "up" ? "up" : "unknown", "localhost:5001, image tags"];
+  m.rules = [gi.state, "single source for all firewall rules"];
+  return m;
+}
+
+function render(s) {
+  window.__s = s;
+  const pm = pubInfo(s), qm = priInfo(s);
+  document.getElementById("pubTiles").innerHTML = PUB.map(d => tile(d, ...(pm[d.id] || []))).join("");
+  document.getElementById("priTiles").innerHTML = PRI.map(d => tile(d, ...(qm[d.id] || []))).join("");
+
+  const jd = (s.jenkins || {}).deploy || {};
+  const stages = Object.fromEntries((jd.stages || []).map(x => [x.name, x.status]));
+  const order = ["FAILED", "ABORTED", "PAUSED_PENDING_INPUT", "IN_PROGRESS", "SUCCESS", "NOT_EXECUTED"];
+  document.getElementById("flow").innerHTML = FLOW.map(([t, d, names], i) => {
+    let st = names.map(n => stages[n]).filter(Boolean);
+    st = st.length ? order.find(o => st.includes(o)) || st[0] : "";
+    if (st === "NOT_EXECUTED" && names.some(n => stages[n] === "SUCCESS")) st = "SUCCESS";
+    return (i ? '<span class="arrow">›</span>' : "") +
+      `<div class="step ${st}"><div class="n">${i + 1}</div><div class="t">${t}</div><div class="d">${d}</div></div>`;
+  }).join("");
+
+  const tag = document.getElementById("buildTag");
+  const b = document.getElementById("build");
+  if (jd.number) {
+    const side = /public/.test(jd.name || "") ? "PUBLIC (AWS)" : /private/.test(jd.name || "") ? "PRIVATE (Kubernetes)" : "";
+    tag.textContent = `Jenkins build ${jd.name || "#" + jd.number}`;
+    b.innerHTML = `<span>Result: <b>${esc(jd.waiting_approval ? "WAITING FOR APPROVAL" : jd.result)}</b></span>` +
+      (side ? `<span>Target: <b>${side}</b></span>` : "") +
+      `<span>Started: <b>${ago(jd.started)}</b></span>` +
+      (jd.url ? `<span><a href="${esc(jd.url)}console" target="_blank" rel="noopener">open console log ↗</a></span>` : "");
+  } else {
+    tag.textContent = "";
+    b.innerHTML = "<span>No Jenkins build to show yet. Start one with Run pipeline above (or Jenkins, Build with Parameters).</span>";
+  }
+  const sj = (s.jenkins || {}).security || {};
+  document.getElementById("secJob").textContent = sj.number ? `Last run #${sj.number}: ${sj.result}, ${ago(sj.started)}.` : "";
+  document.getElementById("checked").textContent = "checked " + new Date(s.checked_at).toLocaleTimeString();
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+    document.getElementById("banner").style.display = "none";
+  } catch (e) {
+    document.getElementById("banner").style.display = "block";
+    if (!window.__s) render({ checked_at: Date.now() });
+  }
+}
+setInterval(() => { document.getElementById("clock").textContent = new Date().toLocaleTimeString(); }, 1000);
+poll(); setInterval(poll, 5000);
+
+// ---------- Run pipeline panel ----------
+let pick = null, runInfo = null, starting = false;
+const PHASE_BUSY = ["queued", "running", "approval"];
+const fmtMs = ms => !ms ? "" : ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m ${Math.round(ms % 60000 / 1000)}s`;
+
+document.querySelectorAll("#choice button").forEach(b => b.onclick = () => {
+  pick = b.dataset.t;
+  document.querySelectorAll("#choice button").forEach(x => x.classList.toggle("on", x === b));
+  updateStart();
+});
+
+function tfState() {
+  const a = (window.__s || {}).aws || {};
+  if (a.state !== "up") return { k: "unknown", t: a.detail ? `not checked (${a.detail})` : "not checked (AWS CLI not logged in)" };
+  const al = a.alb || {}, e = a.ec2 || {};
+  if (al.state === "up" || al.state === "warn")
+    return { k: "up", t: `load balancer ${al.name || ""}, ${e.running || 0} EC2 running` };
+  return { k: "down", t: "destroyed (no load balancer). Run terraform apply in WSL before a real public run." };
+}
+
+function updateStart() {
+  const btn = document.getElementById("startBtn"), hint = document.getElementById("startHint");
+  const md = (runInfo || {}).modes || {};
+  const busy = runInfo && PHASE_BUSY.includes(runInfo.phase);
+  let msg = "", warn = false, ok = !!pick && !busy && !starting;
+  if (starting) msg = "Starting...";
+  else if (busy) { msg = `Build #${runInfo.number || "(queued)"} is in progress. Approve or abort it in Jenkins first.`; warn = true; }
+  else if (!pick) msg = "Choose public or private.";
+  else if (pick === "public" && md.aws_mode === "real" && tfState().k === "down") {
+    ok = false; warn = true;
+    msg = "Real AWS mode but the AWS stack is destroyed: run terraform apply in WSL first (the pipeline pushes to ECR before its own Terraform step).";
+  } else if (pick === "public") msg = md.aws_mode === "real" ? "Will deploy to REAL AWS after approval." : "Will deploy to the SIMULATED EC2 on this laptop after approval.";
+  else msg = md.onprem_mode === "lab" ? "Will deploy to the Kubernetes lab on this laptop (Argo CD) after approval." : "Will deploy to on-prem Kubernetes (Argo CD) after approval.";
+  btn.disabled = !ok;
+  hint.textContent = msg;
+  hint.classList.toggle("warn", warn);
+}
+
+document.getElementById("startBtn").onclick = async () => {
+  if (!pick) return;
+  starting = true; updateStart();
+  try {
+    const r = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "run" },
+      body: JSON.stringify({ target: pick, environment: document.getElementById("envSel").value }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) alertBox(j.error || `Could not start (HTTP ${r.status}).`);
+  } catch (e) { alertBox("The dashboard server is not answering."); }
+  starting = false;
+  pollRun();
+};
+
+function alertBox(msg) {
+  document.getElementById("runState").innerHTML = `<div class="box fail">${esc(msg)}</div>`;
+  window.__hold = Date.now() + 8000;  // keep the message on screen for a few seconds
+}
+
+function renderModes(md) {
+  const set = (id, cls, txt) => { const e = document.getElementById(id); e.className = "pill " + cls; e.textContent = txt; };
+  if (!md || md.state === "down") {
+    set("mPub", "sim", "?"); set("mPri", "sim", "?");
+    document.getElementById("mPubT").textContent = document.getElementById("mPriT").textContent = "mode unknown (Jenkins env not readable)";
+  } else {
+    set("mPub", md.aws_mode === "real" ? "live" : "sim", md.aws_mode === "real" ? "LIVE" : "SIMULATED");
+    document.getElementById("mPubT").textContent = md.aws_mode === "real"
+      ? `real AWS ${R}: ECR, CodeDeploy to EC2, Lambda (AWS_MODE=real)`
+      : `simulated EC2 on this laptop, http://localhost:8081 (AWS_MODE=${md.aws_mode})`;
+    set("mPri", "live", md.onprem_mode === "real" ? "ON-PREM" : "LAB");
+    document.getElementById("mPriT").textContent = md.onprem_mode === "real"
+      ? "Proxmox Kubernetes, Harbor, Argo CD (ONPREM_MODE=real)"
+      : `real Kubernetes + Argo CD lab on this laptop (kind), http://localhost:8088 (ONPREM_MODE=${md.onprem_mode})`;
+    if (md.pending_change) document.getElementById("mPubT").textContent += ". Note: " + md.pending_change;
+  }
+  if (md && md.state !== "down") {
+    const both = md.aws_mode === "real";
+    set("modeTag", both ? "live" : "sim", both ? "LIVE MODE: real AWS + Kubernetes lab" : "DEMO MODE: public path simulated on this laptop");
+  }
+  const tf = tfState();
+  set("mTf", tf.k === "up" ? "tfup" : "tfdown", tf.k === "up" ? "UP" : tf.k === "down" ? "DOWN" : "?");
+  document.getElementById("mTfT").textContent = tf.t;
+}
+
+function renderRun(r) {
+  runInfo = r;
+  renderModes(r.modes);
+  updateStart();
+  if (window.__hold && Date.now() < window.__hold) return;
+  const el = document.getElementById("runState");
+  if (r.state === "down") { el.innerHTML = `<div class="hint">Jenkins: ${esc(r.detail || "not reachable")}</div>`; return; }
+  if (r.phase === "none") { el.innerHTML = `<div class="hint">No runs yet. Choose a path and press Start.</div>`; return; }
+  if (r.phase === "queued") { el.innerHTML = `<div class="phase">Queued in Jenkins: <b>${esc(r.target)}</b> / ${esc(r.env)}. ${esc(r.why || "")}</div>`; return; }
+  if (r.phase === "cancelled") { el.innerHTML = `<div class="box fail">The queued run was cancelled in Jenkins.</div>`; return; }
+  const side = r.target === "public" ? "PUBLIC (AWS)" : r.target === "private" ? "PRIVATE (Kubernetes)" : "";
+  const st = r.stages || [];
+  const cur = st.find(x => ["IN_PROGRESS", "PAUSED_PENDING_INPUT"].includes(x.status));
+  const doneN = st.filter(x => x.status === "SUCCESS").length;
+  let head = `<div class="phase">Build <a href="${esc(r.url)}" target="_blank" rel="noopener"><b>${esc(r.name)}</b></a>` +
+    (side ? ` to <b>${side}</b>` : "") + ` · started ${ago(r.started)}` +
+    (r.from_dashboard ? "" : ` <span class="hint">(last build in Jenkins)</span>`) + `</div>`;
+  let phase = "";
+  if (r.phase === "running") phase = `<div class="hint">Running stage <b>${esc(cur ? cur.name : "...")}</b> (${doneN} done). <a href="${esc(r.url)}console" target="_blank" rel="noopener">console log ↗</a></div>`;
+  const chips = `<div class="chips">${st.map(x => `<span class="chip ${esc(x.status)}">${esc(x.name)}<small>${x.status === "NOT_EXECUTED" ? "skipped" : fmtMs(x.ms)}</small></span>`).join("")}</div>`;
+  let box = "";
+  if (r.phase === "approval") {
+    box = `<div class="box appr"><b>Waiting for approval.</b> ${esc((r.approval.message || "").split("\n")[0])}<br>
+      <span class="hint">The approver logs in to Jenkins (approver or admin) and clicks <b>Approve and deploy</b>. This page cannot approve.</span><br>
+      <a class="btn" href="${esc(r.approval.url)}" target="_blank" rel="noopener">Open approval page in Jenkins ↗</a></div>`;
+  } else if (r.phase === "finished" && r.result === "SUCCESS") {
+    const rel = r.release || {};
+    const match = rel.version && r.tag ? (rel.version === r.tag ? " ✓ matches this build" : ` (build tag ${esc(r.tag)}; app may still be rolling out)`) : "";
+    box = `<div class="box done"><b>Released.</b> Version <b>${esc(rel.version || r.tag || "?")}</b>${match}` +
+      (rel.target ? `, running on <b>${esc(rel.target)}</b>` : "") +
+      (rel.host ? ` (host ${esc(rel.host)})` : "") + `<br>` +
+      (rel.url ? `App URL: <a href="${esc(rel.url)}" target="_blank" rel="noopener">${esc(rel.url)}</a><br><a class="btn" href="${esc(rel.url)}" target="_blank" rel="noopener">Open the app ↗</a>`
+               : `<span class="hint">App URL: see Argo CD / the console log.</span>`) + `</div>`;
+  } else if (r.phase === "finished") {
+    const bad = st.find(x => ["FAILED", "ABORTED"].includes(x.status));
+    box = `<div class="box fail"><b>${esc(r.result || "Stopped")}</b>${bad ? ` at stage <b>${esc(bad.name)}</b>` : ""}. ` +
+      `<a href="${esc(r.url)}console" target="_blank" rel="noopener">Open the console log ↗</a></div>`;
+  }
+  el.innerHTML = head + phase + chips + box;
+}
+
+async function pollRun() {
+  try {
+    const r = await fetch("/api/run", { cache: "no-store" });
+    if (r.ok) renderRun(await r.json());
+  } catch (e) { /* the main poll shows the banner */ }
+}
+pollRun(); setInterval(pollRun, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+---
+common_timezone: Asia/Kolkata
+common_ssh_port: 22
+common_disable_fs_modules: [cramfs, freevxfs, jffs2, hfs, hfsplus, udf, usb-storage]

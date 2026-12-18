@@ -1,0 +1,13 @@
+# DEMO ONLY: lets traffic from your laptop (NodePort) reach the pods.
+# Real environments use only the rules generated from security/rules.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-demo-nodeport
+spec:
+  podSelector:
+    matchLabels: {app: hybrid-app}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}

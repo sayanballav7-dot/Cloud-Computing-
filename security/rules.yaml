@@ -1,0 +1,63 @@
+# =====================================================================
+#  security/rules.yaml  -  THE single source of truth for network rules
+# =====================================================================
+#  How to change a rule:
+#    1. Create a branch, edit this file, open a Pull Request.
+#    2. The PR check runs scripts/validate_rules.py (bad rules are rejected).
+#    3. A reviewer approves and merges.
+#    4. pipelines/azure-pipelines-security.yml runs and, after its approval
+#       gate, applies the change to:
+#         public      -> AWS ALB security group           (Terraform)
+#         aws_private -> AWS EC2 app security group       (Terraform)
+#         onprem      -> nftables firewall on every VM    (Ansible)
+#         kubernetes  -> NetworkPolicy in the app namespace (GitOps / Argo CD)
+#  Nobody edits security groups, firewalls or policies by hand.
+#
+#  Rule fields:
+#    name      short unique id (letters, digits, dashes)
+#    port      single port            OR   from_port + to_port for a range
+#    protocol  tcp | udp
+#    source    CIDR allowed in (e.g. 10.10.0.0/24). 0.0.0.0/0 is only
+#              allowed in the "public" section, and only for ports 80/443.
+#    description  optional, shown in AWS and in nftables comments
+# ---------------------------------------------------------------------
+version: 1
+
+networks:
+  aws_vpc: 10.20.0.0/16      # must not overlap onprem
+  onprem: 10.10.0.0/16
+  onprem_admin: 10.10.0.0/24 # admin workstations / jump host
+
+# Internet -> AWS Application Load Balancer
+public:
+  - {name: http,  port: 80,  protocol: tcp, source: 0.0.0.0/0, description: "HTTP (redirected to app)"}
+  - {name: https, port: 443, protocol: tcp, source: 0.0.0.0/0, description: "HTTPS (needs ACM certificate)"}
+
+# Into the AWS EC2 app instances (the ALB -> 8080 rule is always added by Terraform)
+aws_private:
+  - {name: ssh-from-onprem, port: 22,   protocol: tcp, source: 10.10.0.0/24, description: "SSH over the VPN from on-prem admin"}
+  - {name: app-from-onprem, port: 8080, protocol: tcp, source: 10.10.0.0/16, description: "On-prem services calling the app over VPN"}
+
+# Into every on-prem VM (nftables). Default policy is DROP; established and loopback are always allowed.
+onprem:
+  - {name: ssh-admin,       port: 22,    protocol: tcp, source: 10.10.0.0/24, description: "SSH from admin subnet"}
+  - {name: ssh-from-aws,    port: 22,    protocol: tcp, source: 10.20.0.0/16, description: "SSH from AWS over VPN"}
+  - {name: k8s-api,         port: 6443,  protocol: tcp, source: 10.10.0.0/16, description: "Kubernetes API"}
+  - {name: rke2-supervisor, port: 9345,  protocol: tcp, source: 10.10.0.0/16, description: "RKE2 node join"}
+  - {name: kubelet,         port: 10250, protocol: tcp, source: 10.10.0.0/16, description: "kubelet"}
+  - {name: etcd,            from_port: 2379, to_port: 2381, protocol: tcp, source: 10.10.0.0/16, description: "etcd (control plane)"}
+  - {name: canal-vxlan,     port: 8472,  protocol: udp, source: 10.10.0.0/16, description: "Pod network (VXLAN)"}
+  - {name: canal-health,    port: 9099,  protocol: tcp, source: 10.10.0.0/16, description: "CNI health"}
+  - {name: metallb-l2,      port: 7946,  protocol: tcp, source: 10.10.0.0/16, description: "MetalLB memberlist"}
+  - {name: metallb-l2-udp,  port: 7946,  protocol: udp, source: 10.10.0.0/16, description: "MetalLB memberlist"}
+  - {name: nodeports,       from_port: 30000, to_port: 32767, protocol: tcp, source: 10.10.0.0/16, description: "NodePort services"}
+  - {name: web-http,        port: 80,    protocol: tcp, source: 10.0.0.0/8, description: "Ingress HTTP (on-prem + AWS)"}
+  - {name: web-https,       port: 443,   protocol: tcp, source: 10.0.0.0/8, description: "Ingress HTTPS (on-prem + AWS)"}
+  - {name: jenkins-ui,      port: 8080,  protocol: tcp, source: 10.10.0.0/24, description: "Jenkins web UI (tools VM) from admin subnet"}
+  - {name: node-exporter,   port: 9100,  protocol: tcp, source: 10.10.0.0/16, description: "Prometheus node exporter"}
+
+# Into the app pods (namespace hybrid-app). Default deny; only these are allowed.
+kubernetes:
+  - {name: from-ingress,    port: 8080, protocol: tcp, from_namespace: traefik,       description: "Traefik ingress controller to app"}
+  - {name: from-monitoring, port: 8080, protocol: tcp, from_namespace: monitoring,    description: "Prometheus scrape"}
+  - {name: from-vpn-aws,    port: 8080, protocol: tcp, source: 10.20.0.0/16,           description: "AWS over VPN"}

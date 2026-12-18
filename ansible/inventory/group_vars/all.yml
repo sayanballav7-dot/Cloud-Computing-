@@ -1,0 +1,31 @@
+---
+# Path to the single security rules file (relative to this playbook dir).
+rules_file: "{{ playbook_dir }}/../../security/rules.yaml"
+rules: "{{ lookup('ansible.builtin.file', rules_file) | from_yaml }}"
+
+# Kubernetes (RKE2)
+rke2_channel: stable                 # or pin e.g. v1.33
+rke2_cis_profile: false              # true = RKE2 CIS profile (stricter pod security; see README)
+rke2_token_file: /var/lib/rancher/rke2/server/node-token
+rke2_api_vip: "{{ hostvars[groups['rke2_servers'][0]].ansible_host }}"
+kubeconfig_local_path: "~/.kube/hybrid-onprem.yaml"
+
+# Private registry (Harbor runs inside the cluster, exposed by Traefik/MetalLB)
+harbor_host: harbor.lab.local
+harbor_ip: 10.10.1.200               # first MetalLB address (Traefik LoadBalancer)
+harbor_insecure: true                # lab: self-signed cert. Set false with a real CA.
+
+# GitOps repo that Argo CD watches (the gitops/ folder pushed as its own repo)
+gitops_repo_url: "https://dev.azure.com/YOUR_ORG/hybrid-cloud/_git/hybrid-cloud-gitops"
+gitops_repo_username: "argocd"
+# gitops_repo_password: put in inventory/group_vars/vault.yml (ansible-vault encrypt)
+
+# Jenkins (tools VM)
+jenkins_dir: /opt/jenkins
+
+# Site-to-Site VPN (fill from 'terraform -chdir=infra/aws output' after enable_vpn=true)
+vpn_enabled: false
+vpn_onprem_public_ip: "203.0.113.10"
+vpn_tunnel1_address: ""
+vpn_tunnel2_address: ""
+# vpn_tunnel1_psk / vpn_tunnel2_psk: put in inventory/group_vars/vault.yml

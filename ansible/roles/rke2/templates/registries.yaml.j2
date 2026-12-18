@@ -1,0 +1,9 @@
+# containerd pulls from Harbor (managed by Ansible)
+mirrors:
+  {{ harbor_host }}:
+    endpoint:
+      - "https://{{ harbor_host }}"
+configs:
+  "{{ harbor_host }}":
+    tls:
+      insecure_skip_verify: {{ harbor_insecure | bool | lower }}

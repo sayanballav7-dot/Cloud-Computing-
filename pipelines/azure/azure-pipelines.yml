@@ -1,0 +1,104 @@
+# OPTIONAL alternative to Jenkins: Azure Pipelines (same stages, same scripts).
+# Setup: Pipelines -> New pipeline -> Azure Repos Git -> Existing YAML -> this file.
+# Needs: a self-hosted agent pool "OnPrem-Agents" (install the agent on the tools VM)
+#        variable group "hybrid-cloud" (AWS keys, Harbor creds, Git PAT, TF_STATE_BUCKET...)
+#        environments aws-dev / aws-prod / onprem-dev / onprem-prod with Approvals.
+trigger: none   # started by hand so it can ASK public/private every run
+
+parameters:
+  - name: deploymentType
+    displayName: "Deploy where?"
+    type: string
+    default: private
+    values: [public, private]
+  - name: env
+    displayName: Environment
+    type: string
+    default: dev
+    values: [dev, prod]
+
+variables:
+  - group: hybrid-cloud
+  - name: TAG
+    value: $(Build.BuildId)
+
+pool:
+  name: OnPrem-Agents      # has Docker, Trivy, Terraform, AWS CLI, SAM (same as the Jenkins image)
+
+stages:
+  - stage: Build
+    jobs:
+      - job: Build
+        steps:
+          - script: scripts/ci/build.sh $(TAG)
+            displayName: Build image
+
+  - stage: Test
+    jobs:
+      - job: Test
+        steps:
+          - script: scripts/ci/test.sh $(TAG)
+            displayName: Unit + smoke tests
+
+  - stage: Scan
+    jobs:
+      - job: Scan
+        steps:
+          - script: scripts/ci/scan.sh $(TAG)
+            displayName: Trivy security gate
+
+  - stage: Registry
+    jobs:
+      - job: Push
+        steps:
+          - script: |
+              IMAGE=$(scripts/ci/push.sh ${{ parameters.deploymentType }} $(TAG))
+              echo "##vso[task.setvariable variable=IMAGE;isOutput=true]$IMAGE"
+            name: push
+            displayName: Push to ECR / Harbor
+            env:
+              AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+              AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+              HARBOR_PASSWORD: $(HARBOR_PASSWORD)
+
+  - ${{ if eq(parameters.deploymentType, 'public') }}:
+      - stage: Deploy_AWS
+        dependsOn: Registry
+        variables:
+          IMAGE: $[ stageDependencies.Registry.Push.outputs['push.IMAGE'] ]
+        jobs:
+          - deployment: AWS
+            environment: aws-${{ parameters.env }}     # Approvals and checks = approval gate
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: self
+                    - script: |
+                        scripts/ci/tf-aws.sh plan
+                        scripts/ci/tf-aws.sh apply
+                        scripts/ci/deploy-aws.sh "$(IMAGE)" "$(TAG)" "${{ parameters.env }}"
+                      displayName: Terraform + CodeDeploy + SAM
+                      env:
+                        AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+                        AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+  - ${{ if eq(parameters.deploymentType, 'private') }}:
+      - stage: Deploy_OnPrem
+        dependsOn: Registry
+        variables:
+          IMAGE: $[ stageDependencies.Registry.Push.outputs['push.IMAGE'] ]
+        jobs:
+          - deployment: OnPrem
+            environment: onprem-${{ parameters.env }}  # Approvals and checks = approval gate
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: self
+                    - script: |
+                        scripts/ci/deploy-onprem.sh "$(IMAGE)" "$(TAG)" "${{ parameters.env }}"
+                        scripts/ci/wait-onprem.sh "$(TAG)" "${{ parameters.env }}"
+                      displayName: GitOps commit, Argo CD syncs
+                      env:
+                        GIT_TOKEN: $(GIT_TOKEN)

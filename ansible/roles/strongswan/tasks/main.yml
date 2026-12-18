@@ -1,0 +1,36 @@
+---
+# On-prem end of the AWS Site-to-Site VPN (runs on the tools VM).
+# Your router must: forward UDP 500 + 4500 to this VM, and route 10.20.0.0/16 to it.
+- name: Check VPN values are filled in
+  ansible.builtin.assert:
+    that:
+      - vpn_tunnel1_address | length > 0
+      - vpn_tunnel2_address | length > 0
+      - vpn_tunnel1_psk is defined
+      - vpn_tunnel2_psk is defined
+    fail_msg: "Fill vpn_* from 'terraform -chdir=infra/aws output' (see README Phase 5)."
+
+- name: Install strongSwan (swanctl)
+  ansible.builtin.apt:
+    name: [strongswan-swanctl, charon-systemd, libcharon-extra-plugins]
+    state: present
+
+- name: Allow this VM to route between LAN and AWS
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_file: /etc/sysctl.d/70-vpn.conf
+    reload: true
+
+- name: Tunnel configuration
+  ansible.builtin.template:
+    src: aws.conf.j2
+    dest: /etc/swanctl/conf.d/aws.conf
+    mode: "0600"
+  notify: Reload swanctl
+
+- name: Start strongSwan
+  ansible.builtin.service:
+    name: strongswan
+    state: started
+    enabled: true

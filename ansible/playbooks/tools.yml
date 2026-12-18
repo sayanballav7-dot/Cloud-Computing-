@@ -1,0 +1,9 @@
+---
+- name: Tools VM - Docker, Jenkins, strongSwan VPN
+  hosts: tools
+  become: true
+  roles:
+    - docker
+    - jenkins
+    - role: strongswan
+      when: vpn_enabled | bool

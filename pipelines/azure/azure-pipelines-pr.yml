@@ -1,0 +1,14 @@
+# OPTIONAL: PR check for Azure Repos (Branch policies -> Build validation -> this pipeline).
+# Blocks merging a bad security/rules.yaml or broken code.
+trigger: none
+pool:
+  name: OnPrem-Agents
+steps:
+  - script: python3 scripts/validate_rules.py security/rules.yaml
+    displayName: Validate security rules
+  - script: python3 scripts/onprem_inventory.py --check infra/onprem/hypervisors.yaml
+    displayName: Validate hypervisors.yaml
+  - script: terraform fmt -check -recursive infra
+    displayName: Terraform format
+  - script: scripts/ci/build.sh pr-$(Build.BuildId) && scripts/ci/test.sh pr-$(Build.BuildId)
+    displayName: Unit + smoke tests

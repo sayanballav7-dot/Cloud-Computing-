@@ -1,0 +1,51 @@
+# OPTIONAL alternative: Oracle Cloud (OCI) DevOps build pipeline (built by us).
+# Setup in OCI console: DevOps project -> Build pipeline with a "Managed Build"
+# stage using this file, then a "Trigger deployment" stage pointing to a
+# Deployment pipeline whose first stage is an APPROVAL stage, followed by a
+# "Shell" stage that runs scripts/ci/deploy-aws.sh or deploy-onprem.sh.
+# Pipeline parameter DEPLOY_TYPE (public|private) is asked when you click
+# "Start manual run". Secrets live in OCI Vault.
+version: 0.1
+component: build
+timeoutInSeconds: 3600
+shell: bash
+env:
+  variables:
+    DEPLOY_TYPE: "${DEPLOY_TYPE}"
+    ENV: "${ENV}"
+  vaultVariables:
+    AWS_ACCESS_KEY_ID: "ocid1.vaultsecret.oc1..replace-me"
+    AWS_SECRET_ACCESS_KEY: "ocid1.vaultsecret.oc1..replace-me"
+    HARBOR_PASSWORD: "ocid1.vaultsecret.oc1..replace-me"
+  exportedVariables:
+    - IMAGE
+    - TAG
+steps:
+  - type: Command
+    name: Install tools (Trivy, Terraform)
+    command: |
+      curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      curl -fsSLo /tmp/tf.zip https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip && unzip -oq /tmp/tf.zip -d /usr/local/bin
+      pip3 install --quiet pyyaml
+  - type: Command
+    name: Validate
+    command: |
+      [ "$DEPLOY_TYPE" = public ] || [ "$DEPLOY_TYPE" = private ] || { echo "DEPLOY_TYPE must be public or private"; exit 1; }
+      python3 scripts/validate_rules.py security/rules.yaml
+  - type: Command
+    name: Build
+    command: |
+      TAG="${OCI_BUILD_RUN_ID: -12}"
+      scripts/ci/build.sh "$TAG"
+  - type: Command
+    name: Test
+    command: scripts/ci/test.sh "$TAG"
+  - type: Command
+    name: Security scan
+    command: scripts/ci/scan.sh "$TAG"
+  - type: Command
+    name: Push to registry
+    command: IMAGE=$(scripts/ci/push.sh "$DEPLOY_TYPE" "$TAG")
+# Deployment (after the approval stage) runs in the deployment pipeline's Shell stage:
+#   public : scripts/ci/tf-aws.sh plan && scripts/ci/tf-aws.sh apply && scripts/ci/deploy-aws.sh "$IMAGE" "$TAG" "$ENV"
+#   private: scripts/ci/deploy-onprem.sh "$IMAGE" "$TAG" "$ENV"

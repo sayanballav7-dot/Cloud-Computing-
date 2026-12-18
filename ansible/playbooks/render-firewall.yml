@@ -1,0 +1,18 @@
+---
+# Preview only: renders the nftables file from security/rules.yaml to /tmp
+# (used by the demo and handy before raising a rules PR). Changes nothing.
+- name: Render firewall preview
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    rules: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../security/rules.yaml') | from_yaml }}"
+    vpn_enabled: false
+    firewall_pod_cidr: 10.42.0.0/16
+    firewall_service_cidr: 10.43.0.0/16
+  tasks:
+    - name: Render
+      ansible.builtin.template:
+        src: ../roles/firewall/templates/nftables.conf.j2
+        dest: /tmp/nftables-preview.conf
+        mode: "0644"

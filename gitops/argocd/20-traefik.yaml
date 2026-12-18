@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: hybrid
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: ">=30.0.0"           # pin to the exact version after first install
+    helm:
+      valuesObject:
+        service:
+          type: LoadBalancer
+          annotations:
+            metallb.io/loadBalancerIPs: 10.10.1.200  # fixed entry point for harbor/app/grafana
+        ingressClass:
+          enabled: true
+          isDefaultClass: true

@@ -1,0 +1,14 @@
+extends: default
+rules:
+  line-length: {max: 200}
+  document-start: disable
+  truthy: {allowed-values: ["true", "false", "on", "yes", "no"], check-keys: false}
+  comments: {min-spaces-from-content: 1}
+  comments-indentation: disable
+  braces: {max-spaces-inside: 1}
+  brackets: {max-spaces-inside: 1}
+  commas: {max-spaces-after: -1}
+  colons: {max-spaces-after: -1}
+ignore: |
+  .terraform/
+  serverless/template.yaml

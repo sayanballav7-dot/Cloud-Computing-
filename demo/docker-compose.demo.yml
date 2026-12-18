@@ -1,0 +1,12 @@
+# Demo overrides for jenkins/docker-compose.yml (used by demo/up.sh).
+services:
+  jenkins:
+    user: root                       # demo only: Docker Desktop socket permissions
+    env_file: ../demo/.jenkins-demo.env
+    networks: [kind]
+    volumes:
+      - ../demo/.secrets/onprem_ssh_key:/run/secrets/onprem_ssh_key:ro
+      - ../demo/.secrets/kubeconfig:/run/secrets/kubeconfig:ro
+networks:
+  kind:
+    external: true

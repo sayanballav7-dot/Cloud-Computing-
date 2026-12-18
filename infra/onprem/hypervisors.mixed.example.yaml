@@ -1,0 +1,75 @@
+# =====================================================================
+#  EXAMPLE: mixed hypervisors (Proxmox + VMware + Hyper-V + KVM). Copy over hypervisors.yaml to use.
+# =====================================================================
+#  List every hypervisor host you have (1 or many, any mix of types) and
+#  the VMs to create. scripts/onprem.sh loops over the hosts and runs the
+#  matching Terraform stack (infra/onprem/stacks/<type>) for each one.
+#
+#  Supported types: vmware | proxmox | hyperv | kvm
+#  Passwords/tokens are NEVER written here - see the env vars in README.
+#
+#  High availability rule: with 2+ hosts, put the 3 control-plane VMs
+#  (role: server) on different hosts. scripts/onprem_inventory.py checks it.
+#  Delete the hosts you do not have. The example below uses all four types.
+# ---------------------------------------------------------------------
+network:
+  vm_subnet_prefix: 24
+  gateway: 10.10.1.1
+  dns: [10.10.1.1, 1.1.1.1]
+  domain: lab.local
+
+defaults:
+  admin_user: ops
+  ssh_public_key_file: ~/.ssh/id_ed25519.pub   # created in README step 1
+  cpu: 2
+  memory_mb: 4096
+  disk_gb: 40
+
+hosts:
+  - name: pve1
+    type: proxmox
+    endpoint: https://10.10.0.21:8006/
+    node: pve1                 # Proxmox node name
+    template_id: 9000          # Ubuntu 24.04 cloud-init template (README 4.2)
+    datastore: local-lvm
+    bridge: vmbr0
+    insecure_tls: true
+
+  - name: esxi1
+    type: vmware
+    server: vcenter.lab.local  # vCenter (or ESXi host) address
+    user: administrator@vsphere.local
+    datacenter: DC1
+    cluster: Cluster1          # leave empty "" for a standalone ESXi host
+    esxi_host: ""              # set only when cluster is empty
+    datastore: datastore1
+    network: VM Network
+    template: ubuntu-2404-cloud  # template made from the Ubuntu cloud OVA (README 4.1)
+    insecure_tls: true
+
+  - name: hv1
+    type: hyperv
+    server: 10.10.0.23         # Windows host with WinRM over HTTPS (5986)
+    user: Administrator
+    switch: ExternalSwitch     # Hyper-V virtual switch name
+    template_vhdx: 'C:\Hyper-V\Templates\ubuntu-2404.vhdx'   # README 4.3
+    vm_path: 'C:\Hyper-V\VMs'
+    insecure_tls: true
+
+  - name: kvm1
+    type: kvm
+    uri: qemu+ssh://ops@10.10.0.24/system   # libvirt over SSH
+    pool: default
+    bridge: br0
+    base_image_url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+
+vms:
+  # 3 control-plane nodes, each on a different host
+  - {name: k8s-cp1, host: pve1,  role: server, ip: 10.10.1.11}
+  - {name: k8s-cp2, host: esxi1, role: server, ip: 10.10.1.12}
+  - {name: k8s-cp3, host: kvm1,  role: server, ip: 10.10.1.13}
+  # workers
+  - {name: k8s-w1,  host: hv1,   role: agent,  ip: 10.10.1.21, cpu: 4, memory_mb: 8192, disk_gb: 80}
+  - {name: k8s-w2,  host: pve1,  role: agent,  ip: 10.10.1.22, cpu: 4, memory_mb: 8192, disk_gb: 80}
+  # CI/CD + VPN VM: Jenkins (Docker), pipeline agent, strongSwan VPN endpoint
+  - {name: cicd1,   host: kvm1,  role: tools,  ip: 10.10.1.30, cpu: 2, memory_mb: 4096, disk_gb: 60}

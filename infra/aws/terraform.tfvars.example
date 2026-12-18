@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars and edit. It holds NO secrets and is committed,
+# so the pipeline uses the same settings (change it through a PR).
+project            = "hybrid"
+env                = "dev"
+region             = "ap-south-1"
+alert_email        = "you@example.com"
+instance_type      = "t3.micro"
+enable_nat_gateway = false
+enable_vpn         = false          # set true in Week 3-4
+onprem_public_ip   = "203.0.113.10" # your home/college router public IP
+create_budget      = false          # true only if you skipped the Week 1 budget step

@@ -1,0 +1,40 @@
+# Managed by Ansible. AWS VPN: 2 tunnels, IKEv2, AES-256/SHA-256/DH14.
+connections {
+{% for t in [1, 2] %}
+  aws-tunnel{{ t }} {
+    version = 2
+    local_addrs = %any
+    remote_addrs = {{ lookup('ansible.builtin.vars', 'vpn_tunnel' ~ t ~ '_address') }}
+    proposals = aes256-sha256-modp2048
+    dpd_delay = 10s
+    encap = yes
+    local {
+      auth = psk
+      id = {{ vpn_onprem_public_ip }}
+    }
+    remote {
+      auth = psk
+      id = {{ lookup('ansible.builtin.vars', 'vpn_tunnel' ~ t ~ '_address') }}
+    }
+    children {
+      aws-net{{ t }} {
+        local_ts = {{ rules.networks.onprem }}
+        remote_ts = {{ rules.networks.aws_vpc }}
+        esp_proposals = aes256-sha256-modp2048
+        dpd_action = restart
+        start_action = {{ 'start' if t == 1 else 'trap' }}
+        close_action = restart
+      }
+    }
+  }
+{% endfor %}
+}
+
+secrets {
+{% for t in [1, 2] %}
+  ike-aws{{ t }} {
+    id = {{ lookup('ansible.builtin.vars', 'vpn_tunnel' ~ t ~ '_address') }}
+    secret = "{{ lookup('ansible.builtin.vars', 'vpn_tunnel' ~ t ~ '_psk') }}"
+  }
+{% endfor %}
+}

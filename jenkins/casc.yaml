@@ -1,0 +1,114 @@
+# Jenkins Configuration as Code: users, permissions, credentials and the two
+# pipeline jobs are all created from this file + jenkins/.env. No clicking.
+jenkins:
+  systemMessage: "Hybrid Cloud CI/CD - every release: build > test > scan > registry > approval > deploy"
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_ADMIN_ID}"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+        - id: "${JENKINS_APPROVER_ID}"
+          password: "${JENKINS_APPROVER_PASSWORD}"
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: "${JENKINS_ADMIN_ID}"
+            permissions: ["Overall/Administer"]
+        - user:
+            name: "${JENKINS_APPROVER_ID}"
+            permissions: ["Overall/Read", "Job/Read", "Job/Build", "Job/Cancel"]
+  globalNodeProperties:
+    - envVars:
+        env:
+          - {key: APPROVERS,        value: "${JENKINS_ADMIN_ID},${JENKINS_APPROVER_ID}"}
+          - {key: AWS_REGION,       value: "${AWS_REGION}"}
+          - {key: AWS_DEFAULT_REGION, value: "${AWS_REGION}"}
+          - {key: TF_STATE_BUCKET,  value: "${TF_STATE_BUCKET}"}
+          - {key: TF_VAR_alert_email, value: "${ALERT_EMAIL}"}
+          - {key: GITOPS_REPO_URL,  value: "${GITOPS_REPO_URL}"}
+          - {key: HARBOR_HOST,      value: "${HARBOR_HOST}"}
+          - {key: HARBOR_PROJECT,   value: "${HARBOR_PROJECT}"}
+          - {key: ONPREM_K8S_HOST,  value: "${ONPREM_K8S_HOST}"}
+          - {key: ONPREM_SSH_USER,  value: "${ONPREM_SSH_USER}"}
+          - {key: DEMO_MODE,        value: "${DEMO_MODE:-false}"}
+          - {key: DEMO_REGISTRY,    value: "${DEMO_REGISTRY:-localhost:5001}"}
+          - {key: KUBECONFIG,       value: "${KUBECONFIG_PATH:-/nonexistent}"}
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: git-creds
+              description: "Git (Azure Repos) user + PAT: clone app repo, push GitOps repo"
+              username: "${GIT_USERNAME}"
+              password: "${GIT_TOKEN}"
+          - usernamePassword:
+              scope: GLOBAL
+              id: aws-creds
+              description: "AWS access key of the hybrid-dev-cicd IAM user"
+              username: "${AWS_ACCESS_KEY_ID}"
+              password: "${AWS_SECRET_ACCESS_KEY}"
+          - usernamePassword:
+              scope: GLOBAL
+              id: harbor-creds
+              description: "Harbor robot account (push to hybrid project)"
+              username: "${HARBOR_USERNAME}"
+              password: "${HARBOR_PASSWORD}"
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: onprem-ssh
+              description: "SSH key for the on-prem VMs (Ansible + rollout checks)"
+              username: "${ONPREM_SSH_USER}"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/run/secrets/onprem_ssh_key}"
+
+unclassified:
+  location:
+    url: "${JENKINS_URL}"
+
+jobs:
+  - script: |
+      pipelineJob('hybrid-cloud-deploy') {
+        description('Main release pipeline. Asks public (AWS) or private (on-prem Kubernetes) on every run.')
+        logRotator { numToKeep(30) }
+        properties {
+          pipelineTriggers { triggers { pollSCM { scmpoll_spec('H/5 * * * *') } } }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${APP_REPO_URL}'); credentials('git-creds') }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }
+      pipelineJob('hybrid-cloud-security-rules') {
+        description('Applies security/rules.yaml to AWS security groups, on-prem nftables and Kubernetes NetworkPolicy.')
+        logRotator { numToKeep(30) }
+        properties {
+          pipelineTriggers { triggers { pollSCM { scmpoll_spec('H/5 * * * *') } } }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${APP_REPO_URL}'); credentials('git-creds') }
+                branch('*/main')
+              }
+            }
+            scriptPath('pipelines/Jenkinsfile.security')
+            lightweight(true)
+          }
+        }
+      }

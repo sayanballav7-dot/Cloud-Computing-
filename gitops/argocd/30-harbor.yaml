@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: harbor
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: hybrid
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: harbor
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+  source:
+    repoURL: https://helm.goharbor.io
+    chart: harbor
+    targetRevision: ">=1.14.0 <2.0.0"    # pin to the exact version after first install
+    helm:
+      valuesObject:
+        expose:
+          type: ingress
+          tls:
+            enabled: true
+            certSource: auto            # self-signed (lab). Use cert-manager for real certs.
+          ingress:
+            className: traefik
+            hosts: {core: harbor.lab.local}
+        externalURL: https://harbor.lab.local
+        # Change after first login, or set from a Secret with existingSecretAdminPassword
+        harborAdminPassword: "ChangeMe-Harbor-123"
+        persistence:
+          persistentVolumeClaim:
+            registry: {size: 20Gi}
+        trivy: {enabled: true}          # Harbor also scans every pushed image

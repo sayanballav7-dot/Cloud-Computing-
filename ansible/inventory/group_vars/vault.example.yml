@@ -1,0 +1,6 @@
+# Copy to vault.yml, fill in, then encrypt:  ansible-vault encrypt inventory/group_vars/vault.yml
+# Run playbooks with --ask-vault-pass. vault.yml is git-ignored.
+gitops_repo_password: "azure-repos-PAT-with-Code-Read"
+harbor_admin_password: "ChangeMe-Harbor-123"
+vpn_tunnel1_psk: "from terraform output -raw vpn_tunnel1_psk"
+vpn_tunnel2_psk: "from terraform output -raw vpn_tunnel2_psk"

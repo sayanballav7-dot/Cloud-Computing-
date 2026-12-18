@@ -1,0 +1,92 @@
+---
+# One-time bootstrap. After this, Argo CD manages everything else from Git
+# (MetalLB, Traefik, Harbor, monitoring and the app) - nothing is applied by hand.
+- name: Install Helm
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  args:
+    creates: /usr/local/bin/helm
+    executable: /bin/bash
+
+- name: Add the Argo Helm repo
+  ansible.builtin.command: helm repo add argo https://argoproj.github.io/argo-helm --force-update
+  environment: {KUBECONFIG: "{{ gitops_bootstrap_kubeconfig }}"}
+  changed_when: false
+
+- name: Install / upgrade Argo CD
+  ansible.builtin.command: >-
+    helm upgrade --install argocd argo/argo-cd
+    --namespace {{ gitops_bootstrap_namespace }} --create-namespace
+    {{ '--version ' ~ gitops_bootstrap_chart_version if gitops_bootstrap_chart_version else '' }}
+    --set configs.params.server\.insecure=true
+    --wait --timeout 10m
+  environment: {KUBECONFIG: "{{ gitops_bootstrap_kubeconfig }}"}
+  register: gitops_bootstrap_argocd_install
+  changed_when: "'has been upgraded' in gitops_bootstrap_argocd_install.stdout or 'STATUS: deployed' in gitops_bootstrap_argocd_install.stdout"
+
+- name: Git credentials for the GitOps repo (read-only token)
+  ansible.builtin.shell: |
+    set -o pipefail
+    cat <<'YAML' | {{ gitops_bootstrap_kubectl }} apply -f -
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: gitops-repo
+      namespace: {{ gitops_bootstrap_namespace }}
+      labels:
+        argocd.argoproj.io/secret-type: repository
+    stringData:
+      type: git
+      url: {{ gitops_repo_url }}
+      username: {{ gitops_repo_username }}
+      password: {{ gitops_repo_password }}
+    YAML
+  args:
+    executable: /bin/bash
+  environment: {KUBECONFIG: "{{ gitops_bootstrap_kubeconfig }}"}
+  no_log: true
+  changed_when: false
+
+- name: Root "app of apps" - Argo CD takes over from here
+  ansible.builtin.shell: |
+    set -o pipefail
+    cat <<'YAML' | {{ gitops_bootstrap_kubectl }} apply -f -
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: root
+      namespace: {{ gitops_bootstrap_namespace }}
+    spec:
+      project: default
+      source:
+        repoURL: {{ gitops_repo_url }}
+        targetRevision: main
+        path: argocd
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: {{ gitops_bootstrap_namespace }}
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+    YAML
+  args:
+    executable: /bin/bash
+  environment: {KUBECONFIG: "{{ gitops_bootstrap_kubeconfig }}"}
+  changed_when: false
+
+- name: Show the Argo CD admin password
+  ansible.builtin.shell: |
+    set -o pipefail
+    {{ gitops_bootstrap_kubectl }} -n {{ gitops_bootstrap_namespace }} get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+  args:
+    executable: /bin/bash
+  environment: {KUBECONFIG: "{{ gitops_bootstrap_kubeconfig }}"}
+  register: gitops_bootstrap_argocd_pw
+  changed_when: false
+  no_log: true
+
+- name: Argo CD login details
+  ansible.builtin.debug:
+    msg: >-
+      Argo CD UI: kubectl -n argocd port-forward svc/argocd-server 8443:80, then http://localhost:8443
+      (later: https://argocd.lab.local). User: admin  Password: {{ gitops_bootstrap_argocd_pw.stdout }}
